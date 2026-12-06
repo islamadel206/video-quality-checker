@@ -1,3 +1,5 @@
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>فاحص جودة الفيديو</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500&family=IBM+Plex+Sans+Arabic:wght@400;500;600&family=Readex+Pro:wght@500;600&display=swap">
@@ -499,25 +501,222 @@ textarea { resize: vertical; min-height: 44px; direction: ltr; text-align: left;
     });
   }
 
+  /* ---------- Fallback reader: plain JavaScript, no WebAssembly (MP4 / MOV / MKV / WebM) ---------- */
+  function readAB(file, off, len) { return file.slice(off, off + len).arrayBuffer(); }
+  function fourcc(dv, o) { return String.fromCharCode(dv.getUint8(o), dv.getUint8(o + 1), dv.getUint8(o + 2), dv.getUint8(o + 3)); }
+  var MP4_CODEC = { avc1: "AVC", avc3: "AVC", hvc1: "HEVC", hev1: "HEVC", av01: "AV1", vp09: "VP9", mp4v: "MPEG-4 Visual", mp4a: "AAC", "ac-3": "AC-3", "ec-3": "E-AC-3", opus: "Opus", flac: "FLAC", dtsc: "DTS", dtsh: "DTS-HD" };
+
+  function parseMoov(buf) {
+    var dv = new DataView(buf), tracks = [], mvDur = 0, mvScale = 0;
+    var CONT = { moov: 1, trak: 1, mdia: 1, minf: 1, stbl: 1 };
+    function walk(start, end, tr) {
+      var o = start;
+      while (o + 8 <= end) {
+        var size = dv.getUint32(o), type = fourcc(dv, o + 4), hdr = 8;
+        if (size === 1) { size = Number(dv.getBigUint64(o + 8)); hdr = 16; } else if (size === 0) size = end - o;
+        if (size < hdr || o + size > end) break;
+        var p = o + hdr, pe = o + size;
+        if (type === "trak") { var t = { w: 0, h: 0, kind: "", fmt: "", ts: 0, dur: 0, bytes: 0, count: 0, ch: 0 }; tracks.push(t); walk(p, pe, t); }
+        else if (CONT[type]) walk(p, pe, tr);
+        else if (type === "mvhd") { var v1 = dv.getUint8(p) === 1; mvScale = dv.getUint32(p + (v1 ? 20 : 12)); mvDur = v1 ? Number(dv.getBigUint64(p + 24)) : dv.getUint32(p + 16); }
+        else if (tr && type === "tkhd") { tr.w = dv.getUint32(pe - 8) / 65536; tr.h = dv.getUint32(pe - 4) / 65536; }
+        else if (tr && type === "hdlr") { tr.kind = fourcc(dv, p + 8); }
+        else if (tr && type === "mdhd") { var v = dv.getUint8(p) === 1; tr.ts = dv.getUint32(p + (v ? 20 : 12)); tr.dur = v ? Number(dv.getBigUint64(p + 24)) : dv.getUint32(p + 16); }
+        else if (tr && type === "stsd") {
+          var f = fourcc(dv, p + 12); tr.fmt = MP4_CODEC[f.toLowerCase()] || MP4_CODEC[f] || f;
+          if (tr.kind === "soun") tr.ch = dv.getUint16(p + 32) || 0;
+          if (tr.kind === "vide") { var sw = dv.getUint16(p + 8 + 8 + 24), sh = dv.getUint16(p + 8 + 8 + 26); if (!tr.w) { tr.w = sw; tr.h = sh; } }
+        }
+        else if (tr && type === "stsz") {
+          var fixed = dv.getUint32(p + 4), cnt = dv.getUint32(p + 8); tr.count = cnt;
+          if (fixed) tr.bytes = fixed * cnt; else { var s = 0; for (var i = 0; i < cnt && p + 12 + i * 4 + 4 <= pe; i++) s += dv.getUint32(p + 12 + i * 4); tr.bytes = s; }
+        }
+        o += size;
+      }
+    }
+    walk(0, buf.byteLength, null);
+    return { tracks: tracks, mvDur: mvScale ? mvDur / mvScale : 0 };
+  }
+
+  function liteMp4(file) {
+    var off = 0, steps = 0;
+    function step() {
+      if (off >= file.size || steps++ > 60) return Promise.resolve(null);
+      return readAB(file, off, 16).then(function (b) {
+        if (b.byteLength < 8) return null;
+        var dv = new DataView(b), size = dv.getUint32(0), type = fourcc(dv, 4);
+        if (off === 0 && type !== "ftyp") return null;
+        if (size === 1) size = Number(dv.getBigUint64(8)); else if (size === 0) size = file.size - off;
+        if (size < 8) return null;
+        if (type === "moov") {
+          if (off + size > file.size || size > 128 * 1048576) return null;
+          return readAB(file, off, size).then(function (mb) {
+            var r = parseMoov(mb), vt = r.tracks.filter(function (t) { return t.kind === "vide" && t.w; })[0];
+            if (!vt) return null;
+            var dur = vt.ts ? vt.dur / vt.ts : r.mvDur;
+            var out = { container: "MPEG-4", w: Math.round(vt.w), h: Math.round(vt.h), codec: vt.fmt, dur: dur, fps: dur && vt.count ? vt.count / dur : null,
+              kbps: dur && vt.bytes ? vt.bytes * 8 / dur / 1000 : null, audio: [], textCount: 0 };
+            r.tracks.forEach(function (t) { if (t.kind === "soun") { var d = t.ts ? t.dur / t.ts : dur; out.audio.push({ fmt: t.fmt, ch: t.ch || null, kbps: d && t.bytes ? t.bytes * 8 / d / 1000 : null, lang: "" }); } if (t.kind === "sbtl" || t.kind === "subt" || t.kind === "text") out.textCount++; });
+            return out;
+          });
+        }
+        off += size;
+        return step();
+      });
+    }
+    return step();
+  }
+
+  function ebmlVint(dv, o, keepMarker) {
+    var b = dv.getUint8(o), len = 1, mask = 0x80;
+    while (len <= 8 && !(b & mask)) { len++; mask >>= 1; }
+    if (len > 8) return null;
+    var val = keepMarker ? b : (b & (mask - 1));
+    for (var i = 1; i < len; i++) val = val * 256 + dv.getUint8(o + i);
+    var unknown = !keepMarker && val === Math.pow(2, 7 * len) - 1;
+    return { val: val, len: len, unknown: unknown };
+  }
+  function ebmlUInt(dv, o, n) { var v = 0; for (var i = 0; i < n; i++) v = v * 256 + dv.getUint8(o + i); return v; }
+  function ebmlFloat(dv, o, n) { return n === 4 ? dv.getFloat32(o) : n === 8 ? dv.getFloat64(o) : 0; }
+  function ebmlStr(dv, o, n) { var s = ""; for (var i = 0; i < n; i++) { var c = dv.getUint8(o + i); if (c) s += String.fromCharCode(c); } return s; }
+  var MKV_CODEC = { "V_MPEG4/ISO/AVC": "AVC", "V_MPEGH/ISO/HEVC": "HEVC", V_AV1: "AV1", V_VP9: "VP9", V_VP8: "VP8", "V_MPEG4/ISO/ASP": "MPEG-4 Visual", "V_MS/VFW/FOURCC": "MPEG-4 Visual",
+    A_AAC: "AAC", A_AC3: "AC-3", A_EAC3: "E-AC-3", A_DTS: "DTS", A_OPUS: "Opus", A_VORBIS: "Vorbis", A_FLAC: "FLAC", A_TRUEHD: "TrueHD", A_MPEG: "MP3" };
+
+  function liteMkv(file) {
+    return readAB(file, 0, Math.min(file.size, 2097152)).then(function (buf) {
+      var dv = new DataView(buf), res = { container: "Matroska", w: 0, h: 0, codec: "", dur: 0, fps: null, kbps: null, audio: [], textCount: 0 };
+      var scale = 1000000, o = 0, segStart = -1;
+      var first = ebmlVint(dv, 0, true);
+      if (!first || ebmlUInt(dv, 0, first.len) !== 0x1A45DFA3) return null;
+      var s0 = ebmlVint(dv, first.len, false); o = first.len + s0.len + s0.val;
+      var sid = ebmlVint(dv, o, true), ssz = ebmlVint(dv, o + sid.len, false);
+      if (ebmlUInt(dv, o, sid.len) !== 0x18538067) return null;
+      segStart = o + sid.len + ssz.len;
+      var firstCluster = -1;
+      o = segStart;
+      function children(start, end, handler) {
+        var p = start;
+        while (p + 2 <= end && p + 2 <= dv.byteLength) {
+          var id = ebmlVint(dv, p, true), sz; if (!id) break;
+          sz = ebmlVint(dv, p + id.len, false); if (!sz) break;
+          var idv = ebmlUInt(dv, p, id.len), ds = p + id.len + sz.len, de = sz.unknown ? end : ds + sz.val;
+          if (handler(idv, ds, de, sz, p) === false) return;
+          p = de;
+        }
+      }
+      function track(ds, de) {
+        var t = { type: 0, codec: "", w: 0, h: 0, dw: 0, dh: 0, ch: 0, dd: 0, lang: "" };
+        children(ds, Math.min(de, dv.byteLength), function (id, a, b) {
+          var n = b - a;
+          if (id === 0x83) t.type = ebmlUInt(dv, a, n); else if (id === 0x86) t.codec = ebmlStr(dv, a, n);
+          else if (id === 0x23E383) t.dd = ebmlUInt(dv, a, n); else if (id === 0x22B59C) t.lang = ebmlStr(dv, a, n);
+          else if (id === 0xE0) children(a, b, function (i2, a2, b2) { var n2 = b2 - a2; if (i2 === 0xB0) t.w = ebmlUInt(dv, a2, n2); else if (i2 === 0xBA) t.h = ebmlUInt(dv, a2, n2); else if (i2 === 0x54B0) t.dw = ebmlUInt(dv, a2, n2); else if (i2 === 0x54BA) t.dh = ebmlUInt(dv, a2, n2); });
+          else if (id === 0xE1) children(a, b, function (i2, a2, b2) { if (i2 === 0x9F) t.ch = ebmlUInt(dv, a2, b2 - a2); });
+        });
+        if (t.type === 1 && !res.w) { res.w = t.w; res.h = t.h; res.codec = MKV_CODEC[t.codec] || t.codec; res.fps = t.dd ? 1e9 / t.dd : null; res.dw = t.dw; res.dh = t.dh; }
+        else if (t.type === 2) res.audio.push({ fmt: MKV_CODEC[t.codec] || t.codec, ch: t.ch || null, kbps: null, lang: t.lang });
+        else if (t.type === 17) res.textCount++;
+      }
+      children(segStart, dv.byteLength, function (id, ds, de, sz0, pStart) {
+        if (id === 0x1549A966) children(ds, Math.min(de, dv.byteLength), function (i2, a, b) { var n = b - a; if (i2 === 0x2AD7B1) scale = ebmlUInt(dv, a, n); else if (i2 === 0x4489) res.dur = ebmlFloat(dv, a, n) * scale / 1e9; });
+        else if (id === 0x1654AE6B) children(ds, Math.min(de, dv.byteLength), function (i2, a, b) { if (i2 === 0xAE) track(a, b); });
+        else if (id === 0x1F43B675) { firstCluster = pStart; return false; }
+      });
+      if (!res.w) return null;
+      res.scale = scale; res.firstCluster = firstCluster;
+      return res;
+    }).then(function (res) {
+      if (!res || res.firstCluster < 0) return res;
+      /* Estimate the data rate from the clusters already on disk: bytes between two cluster timecodes. */
+      var off = res.firstCluster, hops = 0, tcFirst = null, offFirst = 0, tcLast = null, offLast = 0;
+      function hop() {
+        if (off + 16 > file.size || hops++ > 4000) return Promise.resolve();
+        return readAB(file, off, 64).then(function (b) {
+          var dv = new DataView(b); if (b.byteLength < 16) return;
+          var id = ebmlVint(dv, 0, true); if (!id || ebmlUInt(dv, 0, id.len) !== 0x1F43B675) return;
+          var sz = ebmlVint(dv, id.len, false); if (!sz || sz.unknown) return;
+          var p = id.len + sz.len, tid = ebmlVint(dv, p, true);
+          for (var k = 0; k < 3 && tid && ebmlUInt(dv, p, tid.len) !== 0xE7 && p + tid.len + 2 < b.byteLength; k++) {
+            var ks = ebmlVint(dv, p + tid.len, false); if (!ks) break;
+            p += tid.len + ks.len + ks.val; if (p + 2 >= b.byteLength) break; tid = ebmlVint(dv, p, true);
+          }
+          if (tid && p + tid.len + 2 < b.byteLength && ebmlUInt(dv, p, tid.len) === 0xE7) {
+            var ts = ebmlVint(dv, p + tid.len, false), tc = ebmlUInt(dv, p + tid.len + ts.len, ts.val);
+            var end = off + id.len + sz.len + sz.val;
+            if (end > file.size) return;
+            if (tcFirst === null) { tcFirst = tc; offFirst = off; }
+            tcLast = tc; offLast = end;
+          }
+          off += id.len + sz.len + sz.val;
+          return hop();
+        });
+      }
+      return hop().then(function () {
+        if (tcFirst !== null && tcLast > tcFirst) {
+          var secs = (tcLast - tcFirst) * res.scale / 1e9;
+          if (secs >= 5) {
+            var total = (offLast - offFirst) * 8 / secs / 1000, audio = res.audio.length * 128;
+            res.kbps = Math.max(0, total - audio); res.kbpsEstimated = true;
+          }
+        }
+        return res;
+      });
+    });
+  }
+
+  function liteParse(file) {
+    return readAB(file, 0, 12).then(function (b) {
+      var dv = new DataView(b);
+      if (b.byteLength >= 8 && fourcc(dv, 4) === "ftyp") return liteMp4(file);
+      if (b.byteLength >= 4 && dv.getUint32(0) === 0x1A45DFA3) return liteMkv(file);
+      return null;
+    });
+  }
+
+  function liteMeta(r, file) {
+    var name = file.name.replace(/\.(part|crdownload|opdownload|!ut|!qB|td)$/i, "");
+    var dar = r.dw && r.dh ? r.dw / r.dh : r.w / r.h;
+    var kb = r.kbps && r.kbps > 50 ? r.kbps : null;
+    return { name: name, size: file.size, partial: /\.(part|crdownload|opdownload|!ut|!qb|td)$/i.test(file.name), container: r.container + " (قارئ مبسّط)",
+      w: r.w, h: r.h, dar: dar, fps: r.fps, codec: r.codec, bitDepth: null, hdr: null, dur: r.dur || null, audio: r.audio, textCount: r.textCount, kbps: kb, kbpsEstimated: !!r.kbpsEstimated };
+  }
+  function showMeta(meta, file) {
+    render(meta, false);
+    return sampleBars(file).then(function (b) {
+      if (b && b.top + b.bottom > 0.03 && current === meta) { meta.bars = { top: b.top, bottom: b.bottom }; render(meta, false); }
+    });
+  }
+  function noVideo(file) {
+    var meta = pickTracks({}, file);
+    return mp4Layout(file).then(function (l) { meta.mp4Missing = l === "missing"; render(meta, false); });
+  }
   function handleFile(file) {
     if (!file) return;
     $("out").innerHTML = '<div class="busy">جاري الفحص…</div>';
     $("moreFile").innerHTML = "";
+    var lastErr = null;
+    function lite() {
+      return liteParse(file).then(function (r) { return r && r.w ? liteMeta(r, file) : null; }, function (e) { lastErr = lastErr || e; return null; });
+    }
     getMI().then(function (mi) {
       return mi.analyzeData(file.size, function (size, offset) {
         return file.slice(offset, offset + size).arrayBuffer().then(function (b) { return new Uint8Array(b); });
       });
     }).then(function (res) {
       var meta = pickTracks(res, file);
-      if (meta.noVideo) return mp4Layout(file).then(function (l) { meta.mp4Missing = l === "missing"; render(meta, false); });
-      render(meta, false);
-      return sampleBars(file).then(function (b) {
-        if (b && b.top + b.bottom > 0.03 && current === meta) { meta.bars = { top: b.top, bottom: b.bottom }; render(meta, false); }
-      });
+      return meta.noVideo ? lite() : meta;
+    }, function (e) { lastErr = e; return lite(); }).then(function (meta) {
+      if (meta) return showMeta(meta, file);
+      if (lastErr && lastErr.name === "NotReadableError") {
+        $("out").innerHTML = '<div class="err">المتصفح مقدرش يفتح الملف. لو بيتحمّل دلوقتي، انسخه لمكان تاني وافحص النسخة.</div>';
+        return;
+      }
+      if (lastErr && !/^Error: lib$/.test(String(lastErr)) && file.size === 0) {
+        $("out").innerHTML = '<div class="err">الملف فاضي.</div>'; return;
+      }
+      return noVideo(file);
     }).catch(function (e) {
-      var msg = e && e.name === "NotReadableError" ? "المتصفح مقدرش يفتح الملف. لو بيتحمّل دلوقتي، انسخه لمكان تاني وافحص النسخة."
-        : "مقدرتش أشغّل أداة القراءة في المتصفح ده. جرّب Chrome أو Edge على الكمبيوتر.";
-      $("out").innerHTML = '<div class="err">' + msg + "</div>";
+      $("out").innerHTML = '<div class="err">حصل خطأ غير متوقع أثناء الفحص.<br><span class="num" style="font-size:.8rem">' + esc(String(e && e.message || e)) + "</span></div>";
     });
   }
 
