@@ -310,7 +310,8 @@ textarea { resize: vertical; min-height: 44px; direction: ltr; text-align: left;
     if (isExample) h += '<span class="tag">مثال: الملف اللي فحصناه في المحادثة</span>';
     h += '<div class="fname">' + esc(meta.name) + (meta.size ? " · " + fmtSize(meta.size) : "") + "</div>";
     if (meta.noVideo) {
-      h += '<div class="err"><b>مقدرتش أقرأ بيانات الفيديو.</b><br>غالبًا الملف لسه ناقص وبياناته في آخره (ده بيحصل كتير مع MP4). كمّل التحميل شوية وجرّب تاني، أو جرّب ملف MKV.</div></article>';
+      if (meta.mp4Missing) h += '<div class="err"><b>ده ملف MP4 ناقص، وبيانات الدقة والمدة مكتوبة في آخره.</b><br>ده شكل الملف نفسه، مش عيب في الصفحة، ومستحيل نعرف الدقة قبل ما التحميل يخلص.<ul class="list"><li>اعتمد على الحجم والمدة: جرّب <b>الحاسبة</b> تحت في "المزيد".</li><li>شوف قائمة الجودة في الموقع قبل التحميل.</li><li>الأفلام بصيغة MKV بتتقري وهي ناقصة، فجرّبها لو متاحة.</li></ul></div></article>';
+      else h += '<div class="err"><b>مقدرتش أقرأ بيانات الفيديو.</b><br>غالبًا الملف لسه ناقص أو صيغته مش مدعومة. كمّل التحميل شوية وجرّب تاني، أو جرّب ملف MKV.</div></article>';
       $("out").innerHTML = h; renderMore(meta, ev); return;
     }
     h += '<div class="verdict ' + V.c + '"><div><h2><span class="dot"></span>' + V.h + '</h2><p>' + esc(topReason ? topReason.t : "") + '</p></div>' +
@@ -383,13 +384,44 @@ textarea { resize: vertical; min-height: 44px; direction: ltr; text-align: left;
 
   /* ---------- Analyse a file ---------- */
   var miPromise = null;
+  function loadScript(src) {
+    return new Promise(function (ok, no) { var s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
+  }
   function getMI() {
     if (!miPromise) {
       var factory = window.MediaInfo && (window.MediaInfo.mediaInfoFactory || window.MediaInfo.default);
       if (!factory) return Promise.reject(new Error("lib"));
-      miPromise = factory({ format: "object", locateFile: function () { return "MediaInfoModule.wasm"; } });
+      miPromise = factory({ format: "object", locateFile: function () { return "MediaInfoModule.wasm"; } }).catch(function () {
+        /* Opened straight from a folder (file://): fetch is blocked, so use the copy embedded in wasm-b64.js. */
+        return loadScript("wasm-b64.js").then(function () {
+          var bin = atob(window.__MI_WASM_B64), bytes = new Uint8Array(bin.length);
+          for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          var url = URL.createObjectURL(new Blob([bytes], { type: "application/wasm" }));
+          return factory({ format: "object", locateFile: function () { return url; } });
+        });
+      });
+      miPromise.catch(function () { miPromise = null; });
     }
     return miPromise;
+  }
+  /* Where does an MP4 keep its index? Reads only the box headers at the top level. */
+  function mp4Layout(file) {
+    var off = 0, steps = 0, seen = false;
+    function step() {
+      if (off >= file.size || steps++ > 40) return Promise.resolve(seen ? "missing" : null);
+      return file.slice(off, off + 16).arrayBuffer().then(function (buf) {
+        if (buf.byteLength < 8) return seen ? "missing" : null;
+        var dv = new DataView(buf), size = dv.getUint32(0), type = String.fromCharCode(dv.getUint8(4), dv.getUint8(5), dv.getUint8(6), dv.getUint8(7));
+        if (off === 0) { if (type !== "ftyp") return null; seen = true; }
+        if (type === "moov") return "ok";
+        if (size === 1) { if (buf.byteLength < 16) return "missing"; size = Number(dv.getBigUint64(8)); }
+        else if (size === 0) size = file.size - off;
+        if (size < 8) return seen ? "missing" : null;
+        off += size;
+        return step();
+      });
+    }
+    return step();
   }
   function pickTracks(res, file) {
     var tr = (res && res.media && res.media.track) || [];
@@ -477,7 +509,7 @@ textarea { resize: vertical; min-height: 44px; direction: ltr; text-align: left;
       });
     }).then(function (res) {
       var meta = pickTracks(res, file);
-      if (meta.noVideo) return render(meta, false);
+      if (meta.noVideo) return mp4Layout(file).then(function (l) { meta.mp4Missing = l === "missing"; render(meta, false); });
       render(meta, false);
       return sampleBars(file).then(function (b) {
         if (b && b.top + b.bottom > 0.03 && current === meta) { meta.bars = { top: b.top, bottom: b.bottom }; render(meta, false); }

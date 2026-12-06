@@ -12,7 +12,11 @@
 
 ## التشغيل
 
-الملفات لازم تتفتح من سيرفر محلي (مش بالضغط المزدوج على index.html) عشان المتصفح يسمح بتحميل ملف WebAssembly:
+أسهل طريقة: فعّل GitHub Pages للمشروع (Settings ← Pages ← Branch: `main` ← Save) وافتح الرابط من أي جهاز.
+
+أو افتح `index.html` مباشرة في Chrome أو Edge. لو المتصفح منع تحميل ملف WebAssembly، الصفحة بتستخدم النسخة المدمجة في `wasm-b64.js` تلقائيًا.
+
+ولو عايز سيرفر محلي:
 
 ```bash
 python -m http.server 8000
@@ -27,6 +31,7 @@ python -m http.server 8000
 | `index.html` | الصفحة والمنطق كله |
 | `mediainfo.js` | مكتبة MediaInfo.js (نسخة 0.3.6) |
 | `MediaInfoModule.wasm` | محرك MediaInfo المترجم لـ WebAssembly |
+| `wasm-b64.js` | نفس المحرك بصيغة نصية، بيتحمّل بس لو فتحت الصفحة مباشرة من المجلد |
 
 ## حدود معروفة
 
