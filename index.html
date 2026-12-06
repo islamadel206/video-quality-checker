@@ -690,6 +690,8 @@ textarea { resize: vertical; min-height: 44px; direction: ltr; text-align: left;
     var meta = pickTracks({}, file);
     return mp4Layout(file).then(function (l) { meta.mp4Missing = l === "missing"; render(meta, false); });
   }
+  function isNR(e) { return !!e && (e.name === "NotReadableError" || /could not be read|not readable|permission/i.test(String(e.message || e))); }
+  var NR_MSG = '<div class="err"><b>المتصفح مقدرش يقرأ الملف.</b><br>ده بيحصل لما الملف يكون مقفول بواسطة برنامج التحميل وهو لسه بيتحمّل. جرّب كده بالترتيب:<ul class="list"><li>انسخ الملف (Ctrl + C ثم Ctrl + V) في مكان تاني، واسحب <b>النسخة</b> على الصفحة.</li><li>لو النسخ مرفوض، اضغط إيقاف مؤقت للتحميل ثم اسحب الملف.</li><li>لو مفيش فايدة، استخدم <b>الحاسبة</b> في "المزيد" بالحجم والمدة المكتوبين في الموقع.</li></ul></div>';
   function handleFile(file) {
     if (!file) return;
     $("out").innerHTML = '<div class="busy">جاري الفحص…</div>';
@@ -707,15 +709,13 @@ textarea { resize: vertical; min-height: 44px; direction: ltr; text-align: left;
       return meta.noVideo ? lite() : meta;
     }, function (e) { lastErr = e; return lite(); }).then(function (meta) {
       if (meta) return showMeta(meta, file);
-      if (lastErr && lastErr.name === "NotReadableError") {
-        $("out").innerHTML = '<div class="err">المتصفح مقدرش يفتح الملف. لو بيتحمّل دلوقتي، انسخه لمكان تاني وافحص النسخة.</div>';
-        return;
-      }
+      if (isNR(lastErr)) { $("out").innerHTML = NR_MSG; return; }
       if (lastErr && !/^Error: lib$/.test(String(lastErr)) && file.size === 0) {
         $("out").innerHTML = '<div class="err">الملف فاضي.</div>'; return;
       }
       return noVideo(file);
     }).catch(function (e) {
+      if (isNR(e)) { $("out").innerHTML = NR_MSG; return; }
       $("out").innerHTML = '<div class="err">حصل خطأ غير متوقع أثناء الفحص.<br><span class="num" style="font-size:.8rem">' + esc(String(e && e.message || e)) + "</span></div>";
     });
   }
