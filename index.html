@@ -1,0 +1,525 @@
+<title>فاحص جودة الفيديو</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500&family=IBM+Plex+Sans+Arabic:wght@400;500;600&family=Readex+Pro:wght@500;600&display=swap">
+<style>
+/* Layout: one narrow column. Drop zone, then a verdict card with four key tiles, then a collapsible "المزيد". */
+:root {
+  --bg: #EEF1F6; --surface: #FFFFFF; --fg: #0F1B2D; --muted: #55667D; --line: #D5DCE7;
+  --accent: #2457D6; --accent-ink: #FFFFFF; --soft: #E6ECF8;
+  --good: #17803D; --good-bg: #E3F4EA; --warn: #9A5B00; --warn-bg: #FBF0DA; --bad: #B8222A; --bad-bg: #FBE4E5;
+  --screen: #05080D; --pic: #4C74E0;
+  --f-head: "Readex Pro", "IBM Plex Sans Arabic", system-ui, sans-serif;
+  --f-body: "IBM Plex Sans Arabic", system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif;
+  --f-num: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0B131E; --surface: #131E2D; --fg: #E6ECF5; --muted: #93A3BA; --line: #243247;
+    --accent: #7C9DFF; --accent-ink: #0B131E; --soft: #1B2A42;
+    --good: #5BCB86; --good-bg: #12301F; --warn: #EBB05A; --warn-bg: #36280F; --bad: #FF7B82; --bad-bg: #3A171B;
+    --screen: #000000; --pic: #5B80E6; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0B131E; --surface: #131E2D; --fg: #E6ECF5; --muted: #93A3BA; --line: #243247;
+  --accent: #7C9DFF; --accent-ink: #0B131E; --soft: #1B2A42;
+  --good: #5BCB86; --good-bg: #12301F; --warn: #EBB05A; --warn-bg: #36280F; --bad: #FF7B82; --bad-bg: #3A171B;
+  --screen: #000000; --pic: #5B80E6; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--fg); font-family: var(--f-body); font-size: 15px; line-height: 1.7;
+  padding-block: 28px 56px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.wrap { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+h1, h2, h3 { font-family: var(--f-head); font-weight: 600; margin: 0; text-wrap: balance; line-height: 1.35; }
+h1 { font-size: 1.7rem; }
+h2 { font-size: 1.05rem; }
+p { margin: 0; }
+.sub { color: var(--muted); }
+.num { font-family: var(--f-num); font-variant-numeric: tabular-nums; direction: ltr; unicode-bidi: isolate; display: inline-block; }
+
+.drop { border: 2px dashed var(--line); background: var(--surface); border-radius: 14px; padding: 26px 18px; text-align: center;
+  display: flex; flex-direction: column; align-items: center; gap: 10px; cursor: pointer; transition: border-color .15s, background .15s; }
+.drop:hover, .drop.over, .drop:focus-visible { border-color: var(--accent); background: var(--soft); outline: none; }
+.drop strong { font-family: var(--f-head); font-size: 1.05rem; }
+.btn { font: inherit; font-weight: 600; background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 10px; padding: 9px 18px; cursor: pointer; }
+.btn.ghost { background: transparent; color: var(--accent); border: 1px solid var(--line); }
+.btn:focus-visible, summary:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.note { font-size: .85rem; color: var(--muted); }
+
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 18px; display: flex; flex-direction: column; gap: 16px; }
+.tag { align-self: flex-start; font-size: .78rem; font-weight: 600; letter-spacing: .02em; color: var(--muted); background: var(--soft); border-radius: 6px; padding: 2px 10px; }
+.fname { font-family: var(--f-num); font-size: .85rem; color: var(--muted); direction: ltr; text-align: left; overflow-wrap: anywhere; }
+
+.verdict { display: grid; grid-template-columns: 1fr auto; gap: 14px; align-items: center; border-radius: 12px; padding: 14px 16px; }
+.verdict.good { background: var(--good-bg); color: var(--good); }
+.verdict.ok { background: var(--warn-bg); color: var(--warn); }
+.verdict.bad { background: var(--bad-bg); color: var(--bad); }
+.verdict h2 { font-size: 1.25rem; display: flex; align-items: center; gap: 10px; }
+.dot { width: 14px; height: 14px; border-radius: 50%; background: currentColor; flex: none; }
+.verdict p { color: var(--fg); margin-top: 4px; }
+.score { text-align: center; line-height: 1.1; }
+.score b { font-family: var(--f-num); font-size: 2rem; display: block; }
+.score span { font-size: .75rem; color: var(--fg); opacity: .75; }
+
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+.tile { border: 1px solid var(--line); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.tile .k { font-size: .8rem; color: var(--muted); font-weight: 600; letter-spacing: .02em; }
+.tile .v { font-family: var(--f-head); font-size: 1.35rem; font-weight: 600; line-height: 1.3; }
+.tile .v .num { font-family: var(--f-num); }
+.tile .d { font-size: .88rem; color: var(--muted); }
+.chip { display: inline-block; font-size: .8rem; font-weight: 600; border-radius: 999px; padding: 1px 10px; margin-inline-start: 6px; }
+.chip.good { background: var(--good-bg); color: var(--good); }
+.chip.ok { background: var(--warn-bg); color: var(--warn); }
+.chip.bad { background: var(--bad-bg); color: var(--bad); }
+
+.screen { position: relative; width: 100%; max-width: 230px; aspect-ratio: 16 / 9; background: var(--screen); border-radius: 6px; border: 1px solid var(--line); overflow: hidden; margin-block: 4px; }
+.pic { position: absolute; inset-inline: 0; inset-block: 0; margin: auto; background: var(--pic); display: grid; place-items: center; color: #fff; font-size: .72rem; font-weight: 600; }
+.bar-l { position: absolute; color: #8A93A3; font-size: .66rem; left: 0; right: 0; text-align: center; }
+
+details.more { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+details.more > summary { list-style: none; cursor: pointer; padding: 14px 18px; font-family: var(--f-head); font-weight: 600; display: flex; justify-content: space-between; align-items: center; border-radius: 14px; }
+details.more > summary::-webkit-details-marker { display: none; }
+details.more > summary::after { content: "+"; font-family: var(--f-num); font-size: 1.3rem; color: var(--accent); }
+details.more[open] > summary::after { content: "−"; }
+.more-body { padding: 4px 18px 20px; display: flex; flex-direction: column; gap: 22px; }
+.sec { display: flex; flex-direction: column; gap: 10px; }
+.sec h3 { font-size: .95rem; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.rows { display: grid; grid-template-columns: minmax(110px, auto) 1fr; gap: 6px 14px; margin: 0; }
+.rows dt { color: var(--muted); }
+.rows dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+ul.list { margin: 0; padding-inline-start: 20px; display: flex; flex-direction: column; gap: 4px; }
+ul.list li.warn { color: var(--warn); } ul.list li.bad { color: var(--bad); } ul.list li.good { color: var(--good); }
+label { display: flex; flex-direction: column; gap: 4px; font-size: .88rem; color: var(--muted); font-weight: 600; min-width: 0; }
+input, select, textarea { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; min-width: 0; width: 100%; }
+textarea { resize: vertical; min-height: 44px; direction: ltr; text-align: left; }
+.form { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.calc-out { background: var(--soft); border-radius: 10px; padding: 12px 14px; }
+.gloss { display: grid; grid-template-columns: minmax(90px, auto) 1fr; gap: 6px 14px; margin: 0; font-size: .9rem; }
+.gloss dt { font-family: var(--f-num); font-weight: 500; direction: ltr; text-align: right; }
+.gloss dd { margin: 0; }
+.check { flex-direction: row; align-items: center; gap: 8px; }
+.check input { width: auto; }
+.err { background: var(--bad-bg); color: var(--bad); border-radius: 10px; padding: 12px 14px; }
+.busy { color: var(--muted); text-align: center; padding: 18px; }
+@media (max-width: 480px) { h1 { font-size: 1.4rem; } .verdict { grid-template-columns: 1fr; } .score { text-align: start; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+
+<main class="wrap" dir="rtl" lang="ar">
+  <header>
+    <h1>فاحص جودة الفيديو</h1>
+    <p class="sub">اسحب الفيديو، حتى لو لسه بيتحمّل، وهتعرف الدقة الحقيقية والجودة وتقرر تحمّله ولا لأ. الفحص كله على جهازك ومفيش حاجة بتترفع.</p>
+  </header>
+
+  <section class="drop" id="drop" tabindex="0" role="button" aria-label="اختيار ملف فيديو">
+    <strong>اسحب ملف الفيديو هنا</strong>
+    <span class="sub">أو اضغط لاختياره</span>
+    <button class="btn" type="button" id="pick">اختيار ملف</button>
+    <input type="file" id="file" accept="video/*,.mkv,.mp4,.avi,.mov,.ts,.webm,.part,.crdownload,.!ut,.opdownload" hidden>
+  </section>
+
+  <div id="out"></div>
+
+  <details class="more" id="more">
+    <summary>المزيد</summary>
+    <div class="more-body">
+      <div id="moreFile"></div>
+
+      <section class="sec">
+        <h3>حاسبة قبل التحميل</h3>
+        <p class="note">من غير أي ملف: دخّل الحجم والمدة المكتوبين في الموقع وشوف الجودة المتوقعة.</p>
+        <div class="form">
+          <label for="cSize">حجم الملف<input id="cSize" type="number" inputmode="decimal" min="0" step="any" value="1.5"></label>
+          <label for="cUnit">الوحدة<select id="cUnit"><option value="1024">جيجا</option><option value="1">ميجا</option></select></label>
+          <label for="cMin">المدة (دقيقة)<input id="cMin" type="number" inputmode="numeric" min="1" value="120"></label>
+          <label for="cRes">الدقة المكتوبة<select id="cRes"><option value="854x480">480p</option><option value="1280x720" selected>720p</option><option value="1920x1080">1080p</option><option value="3840x2160">4K</option></select></label>
+          <label for="cCodec">الكودك<select id="cCodec"><option value="AVC">H264</option><option value="HEVC">H265 / x265</option></select></label>
+          <label for="cFps">الإطارات<select id="cFps"><option>24</option><option>25</option><option>30</option></select></label>
+        </div>
+        <div class="calc-out" id="calcOut"></div>
+      </section>
+
+      <section class="sec">
+        <h3>معنى المصطلحات في أسماء الملفات</h3>
+        <dl class="gloss">
+          <dt>CAM / HDCAM</dt><dd>تصوير بكاميرا من السينما. الجودة وحشة مهما كانت الدقة المكتوبة. تجنّبها.</dd>
+          <dt>TS / TC</dt><dd>تسجيل من السينما بصوت أحسن شوية. لسه ضعيف.</dd>
+          <dt>HDRip / WEBRip</dt><dd>مسجّل من بث أو موقع. جودة متوسطة.</dd>
+          <dt>WEB-DL</dt><dd>منزّل مباشرة من منصة بث. جودة كويسة جدًا.</dd>
+          <dt>BluRay / BRRip</dt><dd>من أسطوانة بلوراي. جودة عالية، وBRRip نسخة مضغوطة منها.</dd>
+          <dt>REMUX</dt><dd>نسخة البلوراي من غير ضغط. أعلى جودة وحجمها كبير جدًا.</dd>
+          <dt>YIFY / YTS</dt><dd>ملفات مضغوطة عمدًا لحجم صغير. الصورة بتكون أقل من اسمها.</dd>
+          <dt>x264 / x265</dt><dd>برنامج الضغط. x265 (H265) بيدّي نفس الجودة بحجم أقل، لكن بعض الأجهزة القديمة ما بتشغلوش.</dd>
+        </dl>
+      </section>
+
+      <section class="sec">
+        <h3>ملاحظات مهمة</h3>
+        <ul class="list">
+          <li>أحيانًا الأشرطة السودا بتكون جزء من الصورة نفسها (فيديو 1920×1080 وفيه أشرطة). الصفحة بتحاول تكتشفها من لقطات الفيديو، لكن لو المتصفح ما قدرش يشغّل الملف مش هتقدر.</li>
+          <li>ملفات MP4 اللي بياناتها في آخر الملف مش هتتقري وهي ناقصة. كمّل التحميل شوية وجرّب تاني.</li>
+          <li>لو المتصفح رفض يفتح الملف وهو بيتحمّل، انسخه لمكان تاني وافحص النسخة.</li>
+        </ul>
+      </section>
+    </div>
+  </details>
+</main>
+
+<script src="mediainfo.js"></script>
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); };
+  var num = function (x) { var v = Number(x); return isFinite(v) && v > 0 ? v : null; };
+  var R16_9 = 16 / 9;
+
+  /* ---------- Rules ---------- */
+  function codecInfo(fmt) {
+    var f = String(fmt || "").toLowerCase();
+    if (/hevc|h\.?265/.test(f)) return { name: "H265 (HEVC)", factor: 0.6, key: "hevc" };
+    if (/av1/.test(f)) return { name: "AV1", factor: 0.5, key: "av1" };
+    if (/vp9/.test(f)) return { name: "VP9", factor: 0.7, key: "vp9" };
+    if (/avc|h\.?264/.test(f)) return { name: "H264 (AVC)", factor: 1, key: "avc" };
+    if (/mpeg-4 visual|xvid|divx/.test(f)) return { name: "MPEG-4 (Xvid/DivX)", factor: 1.6, key: "mpeg4" };
+    if (/vc-1/.test(f)) return { name: "VC-1", factor: 1.2, key: "vc1" };
+    if (/mpeg video/.test(f)) return { name: "MPEG-2", factor: 2.2, key: "mpeg2" };
+    return { name: fmt || "غير معروف", factor: 1, key: "other" };
+  }
+  var TIERS = [
+    { n: "4K", min: 3400, rank: 5, s: 100 }, { n: "1080p", min: 1800, rank: 4, s: 85 }, { n: "720p", min: 1200, rank: 3, s: 60 },
+    { n: "480p", min: 800, rank: 2, s: 32 }, { n: "360p", min: 500, rank: 1, s: 18 }, { n: "أقل من 360p", min: 0, rank: 0, s: 8 }
+  ];
+  function tierOf(w, h) {
+    var long = Math.max(w, h);
+    for (var i = 0; i < TIERS.length; i++) if (long >= TIERS[i].min) return TIERS[i];
+    return TIERS[TIERS.length - 1];
+  }
+  function ratingOf(bppEq) {
+    if (bppEq < 0.035) return { t: "ضعيف جدًا", c: "bad" };
+    if (bppEq < 0.06) return { t: "ضعيف (مضغوط بشدة)", c: "bad" };
+    if (bppEq < 0.09) return { t: "مقبول", c: "ok" };
+    if (bppEq < 0.13) return { t: "جيد", c: "good" };
+    return { t: "ممتاز", c: "good" };
+  }
+  function parseName(text) {
+    var s = String(text || "").toLowerCase();
+    var out = { res: null, cam: false, yify: false, notes: [] };
+    if (/2160p|\b4k\b|uhd/.test(s)) out.res = "4K";
+    else if (/1080p|1080i|fhd|full ?hd/.test(s)) out.res = "1080p";
+    else if (/720p|\bhd\b/.test(s)) out.res = "720p";
+    else if (/480p|\bsd\b|dvd/.test(s)) out.res = "480p";
+    else if (/360p/.test(s)) out.res = "360p";
+    if (/\b(hd)?cam(rip)?\b|\bhdts\b|\bts\b|\btc\b|telesync|telecine/.test(s)) out.cam = true;
+    if (/yify|yts/.test(s)) out.yify = true;
+    return out;
+  }
+  function evaluate(m, claimedText) {
+    var reasons = [], score, verdict;
+    var tier = tierOf(m.w, m.h), long = Math.max(m.w, m.h);
+    var codec = codecInfo(m.codec);
+    var resScore = tier.s + (tier.n === "720p" && long >= 1500 ? 8 : 0);
+    var out = { tier: tier, codec: codec, reasons: reasons, bpp: null, bppEq: null, rating: null, targetKbps: null };
+    if (m.fps) out.targetKbps = Math.round(0.10 * m.w * m.h * m.fps * codec.factor / 1000);
+    if (m.kbps && m.fps) {
+      out.bpp = m.kbps * 1000 / (m.w * m.h * m.fps);
+      out.bppEq = out.bpp / codec.factor;
+      out.rating = ratingOf(out.bppEq);
+      var q = 100 * Math.min(1, Math.pow(out.bppEq / 0.15, 0.7));
+      score = Math.round(0.65 * q + 0.35 * resScore);
+      if (out.rating.c === "bad") reasons.push({ c: "bad", t: "معدل البيانات منخفض بالنسبة لحجم الصورة، فهتلاقي تفاصيل أقل وتشويش في المشاهد السريعة والمظلمة." });
+      else if (out.rating.c === "ok") reasons.push({ c: "warn", t: "معدل البيانات مقبول، لكن مش عالي." });
+      else reasons.push({ c: "good", t: "معدل البيانات كويس بالنسبة للدقة." });
+      if (out.targetKbps && m.kbps < out.targetKbps) reasons.push({ c: "warn", t: "لجودة كويسة بالدقة دي محتاج حوالي " + out.targetKbps + " kb/s، والملف ده " + Math.round(m.kbps) + "." });
+    } else {
+      score = Math.round(resScore * 0.8);
+      reasons.push({ c: "warn", t: "معدل البيانات مش متاح من الجزء المحمّل، فالحكم هنا على الدقة بس." });
+    }
+    var cl = parseName(claimedText);
+    if (cl.cam) { score = Math.min(score, 25); reasons.unshift({ c: "bad", t: "الاسم فيه CAM أو TS: تصوير من السينما، جودته وحشة مهما كانت الدقة." }); }
+    if (cl.yify) reasons.push({ c: "warn", t: "الاسم من YIFY/YTS: ملفات مضغوطة عمدًا لحجم صغير." });
+    if (cl.res) {
+      var claimed = TIERS.filter(function (x) { return x.n === cl.res; })[0];
+      if (claimed && claimed.rank > tier.rank) { score -= 12; reasons.unshift({ c: "bad", t: "الاسم بيقول " + cl.res + " لكن الدقة الفعلية " + tier.n + ". الاسم مضلل." }); }
+      else if (claimed && claimed.rank === tier.rank) reasons.push({ c: "good", t: "الدقة الفعلية مطابقة للمكتوب (" + cl.res + ")." });
+    }
+    if (codec.key === "mpeg4" || codec.key === "mpeg2") reasons.push({ c: "warn", t: "كودك قديم، الصورة بتكون أضعف بنفس الحجم." });
+    score = Math.max(0, Math.min(100, score));
+    verdict = score >= 72 ? "good" : score >= 48 ? "ok" : "bad";
+    if (cl.cam) verdict = "bad";
+    out.score = score; out.verdict = verdict; out.cam = cl.cam;
+    return out;
+  }
+  var VERDICT = {
+    good: { h: "حمّله، الجودة كويسة", c: "good" },
+    ok: { h: "مقبول، حمّله لو مفيش أحسن منه", c: "ok" },
+    bad: { h: "متحملوش، دوّر على مصدر تاني", c: "bad" }
+  };
+
+  function shapeOf(r, baked) {
+    var side = (1 - R16_9 / r) / 2 * 100;
+    var s = { r: r, picW: 100, picH: 100 };
+    if (r >= R16_9) s.picH = R16_9 / r * 100; else s.picW = r / R16_9 * 100;
+    if (r >= 2.0) {
+      s.title = "سينمائي عريض";
+      s.desc = "على شاشة عادية 16:9 هيظهر شريط أسود فوق وتحت، كل واحد حوالي " + Math.round(side) + "% من ارتفاع الشاشة.";
+      s.bars = "tb";
+    } else if (r >= 1.9) {
+      s.title = "أعرض شوية من الشاشة";
+      s.desc = "هيظهر شريط أسود رفيع جدًا فوق وتحت.";
+      s.bars = "tb";
+    } else if (r >= 1.7) {
+      s.title = "ملء الشاشة (16:9)";
+      s.desc = "هيملا الشاشة العادية من غير أشرطة سودا.";
+      s.bars = "";
+    } else if (r >= 1.2) {
+      s.title = "أضيق من الشاشة (زي 4:3)";
+      s.desc = "هيظهر شريطين أسودين على الجانبين.";
+      s.bars = "lr";
+    } else {
+      s.title = "فيديو طولي (موبايل)";
+      s.desc = "هيظهر شريطين أسودين كبار على الجانبين.";
+      s.bars = "lr";
+    }
+    if (baked) s.desc += " الأشرطة دي جزء من الصورة نفسها داخل الفيديو.";
+    return s;
+  }
+  function diagram(s) {
+    var lab = "";
+    if (s.bars === "tb") lab = '<span class="bar-l" style="top:2px">شريط أسود</span><span class="bar-l" style="bottom:2px">شريط أسود</span>';
+    return '<div class="screen" aria-hidden="true">' + lab + '<div class="pic" style="width:' + s.picW.toFixed(1) + '%;height:' + s.picH.toFixed(1) + '%">الصورة</div></div>';
+  }
+
+  /* ---------- Render ---------- */
+  function fmtNum(n, d) { return n == null ? "؟" : Number(n).toLocaleString("en-US", { maximumFractionDigits: d == null ? 0 : d }); }
+  function fmtSize(b) { return b >= 1073741824 ? (b / 1073741824).toFixed(2) + " GB" : (b / 1048576).toFixed(0) + " MB"; }
+  function fmtDur(s) { if (!s) return "؟"; var h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return (h ? h + " س " : "") + m + " د"; }
+
+  var current = null;
+  function render(meta, isExample) {
+    current = meta;
+    var claimed = $("claimed") ? $("claimed").value : meta.name;
+    var ev = evaluate(meta, claimed != null ? claimed : meta.name);
+    meta._ev = ev;
+    var rEff = meta.dar / (1 - (meta.bars ? meta.bars.top + meta.bars.bottom : 0));
+    var shape = shapeOf(rEff, !!(meta.bars && meta.bars.top + meta.bars.bottom > 0.03));
+    meta._shape = shape;
+    var V = VERDICT[ev.verdict];
+    var topReason = ev.reasons.filter(function (r) { return r.c === (ev.verdict === "good" ? "good" : ev.verdict === "ok" ? "warn" : "bad"); })[0] || ev.reasons[0];
+    var h = '<article class="card">';
+    if (isExample) h += '<span class="tag">مثال: الملف اللي فحصناه في المحادثة</span>';
+    h += '<div class="fname">' + esc(meta.name) + (meta.size ? " · " + fmtSize(meta.size) : "") + "</div>";
+    if (meta.noVideo) {
+      h += '<div class="err"><b>مقدرتش أقرأ بيانات الفيديو.</b><br>غالبًا الملف لسه ناقص وبياناته في آخره (ده بيحصل كتير مع MP4). كمّل التحميل شوية وجرّب تاني، أو جرّب ملف MKV.</div></article>';
+      $("out").innerHTML = h; renderMore(meta, ev); return;
+    }
+    h += '<div class="verdict ' + V.c + '"><div><h2><span class="dot"></span>' + V.h + '</h2><p>' + esc(topReason ? topReason.t : "") + '</p></div>' +
+      '<div class="score"><b>' + ev.score + '</b><span>من 100</span></div></div>';
+    h += '<div class="tiles">';
+    h += '<div class="tile"><span class="k">الدقة الحقيقية</span><span class="v">' + esc(ev.tier.n) + '</span><span class="d"><span class="num">' + meta.w + "×" + meta.h + '</span>' +
+      (ev.tier.n === "720p" && Math.max(meta.w, meta.h) >= 1500 ? " · أعلى من 720p العادي" : "") + '</span></div>';
+    h += '<div class="tile"><span class="k">شكل الشاشة</span><span class="v">' + shape.title + '</span>' + diagram(shape) + '<span class="d">' + shape.desc + '</span></div>';
+    h += '<div class="tile"><span class="k">معدل البيانات</span><span class="v"><span class="num">' + (meta.kbps ? fmtNum(meta.kbps) + " kb/s" : "؟") + '</span></span>' +
+      (ev.rating ? '<span class="d"><span class="chip ' + ev.rating.c + '" style="margin:0">' + ev.rating.t + '</span></span>' : '<span class="d">غير متاح من الجزء الحالي</span>') + '</div>';
+    h += '<div class="tile"><span class="k">الكودك</span><span class="v">' + esc(ev.codec.name) + '</span><span class="d">' + (meta.fps ? '<span class="num">' + meta.fps + '</span> إطار/ث' : "") + '</span></div>';
+    h += "</div></article>";
+    $("out").innerHTML = h;
+    renderMore(meta, ev);
+  }
+
+  function renderMore(meta, ev) {
+    var h = "";
+    if (!meta.example) {
+      h += '<section class="sec"><h3>تفاصيل التقييم</h3><ul class="list">' + ev.reasons.map(function (r) { return '<li class="' + r.c + '">' + esc(r.t) + "</li>"; }).join("") + "</ul></section>";
+      h += '<section class="sec"><h3>الفيديو</h3><dl class="rows">' +
+        "<dt>Bits per Pixel</dt><dd>" + (ev.bpp ? '<span class="num">' + ev.bpp.toFixed(3) + "</span>" + (ev.codec.factor !== 1 ? " (بعد ضبطه حسب الكودك: " + ev.bppEq.toFixed(3) + ")" : "") + " · الأفضل فوق 0.100" : "غير متاح") + "</dd>" +
+        "<dt>المعدل الجيد للدقة دي</dt><dd>" + (ev.targetKbps ? '<span class="num">' + fmtNum(ev.targetKbps) + " kb/s</span> تقريبًا" : "؟") + "</dd>" +
+        "<dt>الملف</dt><dd>" + esc(meta.container || "؟") + " · " + fmtDur(meta.dur) + "</dd>" +
+        "<dt>عمق اللون</dt><dd>" + (meta.bitDepth ? meta.bitDepth + " بت" : "؟") + (meta.hdr ? " · HDR: " + esc(meta.hdr) : "") + "</dd>" +
+        (meta.bars && meta.bars.top + meta.bars.bottom > 0.03 ? "<dt>أشرطة داخل الصورة</dt><dd>حوالي " + Math.round(meta.bars.top * 100) + "% فوق و" + Math.round(meta.bars.bottom * 100) + "% تحت</dd>" : "") +
+        "</dl></section>";
+      h += '<section class="sec"><h3>الصوت والترجمة</h3><dl class="rows">' +
+        "<dt>مسارات الصوت</dt><dd>" + (meta.audio.length ? meta.audio.map(function (a) { return esc(a.fmt) + " " + (a.ch ? a.ch + " قناة" : "") + (a.kbps ? " · " + Math.round(a.kbps) + " kb/s" : "") + (a.lang ? " · " + esc(a.lang) : ""); }).join("<br>") : "لا يوجد") + "</dd>" +
+        "<dt>الترجمة المدمجة</dt><dd>" + (meta.textCount ? meta.textCount + " مسار" : "لا يوجد") + "</dd></dl></section>";
+      var comp = [];
+      if (ev.codec.key === "hevc") comp.push("الفيديو H265: بعض التلفزيونات والموبايلات القديمة ما بتشغلوش أو بتشغله بتقطيع.");
+      if (meta.bitDepth >= 10 && ev.codec.key === "avc") comp.push("الفيديو 10-bit بكودك H264: كتير من الأجهزة بتفشل معاه.");
+      if (meta.hdr) comp.push("الفيديو HDR: على شاشة عادية ممكن تظهر الألوان باهتة.");
+      meta.audio.forEach(function (a) { if (/dts|truehd|flac/i.test(a.fmt)) comp.push("الصوت " + a.fmt + ": بعض الأجهزة بتشغل الفيديو من غير صوت."); });
+      h += '<section class="sec"><h3>التوافق مع الأجهزة</h3>' + (comp.length ? '<ul class="list">' + comp.map(function (t) { return '<li class="warn">' + esc(t) + "</li>"; }).join("") + "</ul>" : '<p class="note">مفيش مشاكل توافق ظاهرة، الكودك والصوت شائعين.</p>') + "</section>";
+      var prog = "";
+      if (meta.partial) {
+        if (meta.kbps && meta.dur) {
+          var total = (meta.kbps + meta.audio.reduce(function (s, a) { return s + (a.kbps || 0); }, 0)) * 1000 / 8 * meta.dur;
+          var pct = Math.min(100, Math.round(meta.size / total * 100));
+          prog = "<p>الحجم الكامل المتوقع حوالي <span class=\"num\">" + fmtSize(total) + "</span>، والمحمّل حاليًا حوالي <span class=\"num\">" + pct + "%</span> (تقدير).</p>";
+        } else prog = "<p class=\"note\">المدة أو المعدل مش متاحين، فمقدرتش أحسب نسبة التحميل.</p>";
+      }
+      h += '<section class="sec"><h3>الملف لسه بيتحمّل؟</h3><label class="check" for="partial"><input type="checkbox" id="partial"' + (meta.partial ? " checked" : "") + '> الملف ناقص (لسه بيتحمّل)</label>' + prog + "</section>";
+      h += '<section class="sec"><h3>اسم الملف أو عنوان الصفحة</h3><p class="note">الصفحة بتقارن اللي مكتوب بالحقيقة. تقدر تلصق عنوان الموقع اللي نزّلت منه.</p><label for="claimed">النص<textarea id="claimed" rows="2">' + esc(meta._claimed != null ? meta._claimed : meta.name) + '</textarea></label></section>';
+      h += '<button class="btn ghost" type="button" id="copy">نسخ الملخص</button><p class="note" id="copied" hidden>اتنسخ.</p>';
+    }
+    $("moreFile").innerHTML = h;
+    if (!meta.example) {
+      $("claimed").addEventListener("input", function () { meta._claimed = this.value; render(meta, false); $("more").open = true; var c = $("claimed"); c.focus(); c.setSelectionRange(c.value.length, c.value.length); });
+      $("partial").addEventListener("change", function () { meta.partial = this.checked; render(meta, false); $("more").open = true; });
+      $("copy").addEventListener("click", copySummary);
+    }
+  }
+
+  function summaryText() {
+    var m = current, ev = m._ev, V = VERDICT[ev.verdict];
+    return ["فاحص جودة الفيديو", "الملف: " + m.name, "الحكم: " + V.h + " (" + ev.score + "/100)", "الدقة: " + ev.tier.n + " (" + m.w + "x" + m.h + ")",
+      "شكل الشاشة: " + m._shape.title, "معدل البيانات: " + (m.kbps ? Math.round(m.kbps) + " kb/s" : "غير متاح") + (ev.rating ? " - " + ev.rating.t : ""), "الكودك: " + ev.codec.name].join("\n");
+  }
+  function copySummary() {
+    var t = summaryText(), done = function () { $("copied").hidden = false; setTimeout(function () { $("copied").hidden = true; }, 2000); };
+    var fallback = function () {
+      var ta = document.createElement("textarea"); ta.value = t; document.body.appendChild(ta); ta.select();
+      try { document.execCommand("copy"); done(); } catch (e) {} document.body.removeChild(ta);
+    };
+    try { navigator.clipboard.writeText(t).then(done, fallback); } catch (e) { fallback(); }
+  }
+
+  /* ---------- Analyse a file ---------- */
+  var miPromise = null;
+  function getMI() {
+    if (!miPromise) {
+      var factory = window.MediaInfo && (window.MediaInfo.mediaInfoFactory || window.MediaInfo.default);
+      if (!factory) return Promise.reject(new Error("lib"));
+      miPromise = factory({ format: "object", locateFile: function () { return "MediaInfoModule.wasm"; } });
+    }
+    return miPromise;
+  }
+  function pickTracks(res, file) {
+    var tr = (res && res.media && res.media.track) || [];
+    var g = tr.filter(function (t) { return t["@type"] === "General"; })[0] || {};
+    var v = tr.filter(function (t) { return t["@type"] === "Video"; })[0];
+    var au = tr.filter(function (t) { return t["@type"] === "Audio"; });
+    var tx = tr.filter(function (t) { return t["@type"] === "Text"; });
+    var name = file.name.replace(/\.(part|crdownload|opdownload|!ut|!qB|td)$/i, "");
+    var partial = /\.(part|crdownload|opdownload|!ut|!qb|td)$/i.test(file.name);
+    var meta = { name: name, size: file.size, partial: partial, audio: [], textCount: tx.length, container: g.Format, dur: num(g.Duration) };
+    if (!v || !num(v.Width) || !num(v.Height)) { meta.noVideo = true; return meta; }
+    var w = num(v.Width), h = num(v.Height), rot = Number(v.Rotation) || 0;
+    var dar = num(v.DisplayAspectRatio) || (w / h) * (num(v.PixelAspectRatio) || 1);
+    if (rot === 90 || rot === 270) { var t = w; w = h; h = t; dar = 1 / dar; }
+    meta.w = w; meta.h = h; meta.dar = dar; meta.fps = num(v.FrameRate);
+    meta.codec = v.Format; meta.bitDepth = num(v.BitDepth); meta.hdr = v.HDR_Format || null;
+    meta.dur = num(v.Duration) || meta.dur;
+    meta.audio = au.map(function (a) { return { fmt: a.Format_Commercial_IfAny || a.Format || "؟", ch: num(a.Channels), kbps: num(a.BitRate) ? num(a.BitRate) / 1000 : null, lang: a.Language_String || a.Language || "" }; });
+    var kb = num(v.BitRate) || num(v.BitRate_Nominal);
+    if (kb) kb = kb / 1000;
+    else if (num(v.StreamSize) && meta.dur) kb = num(v.StreamSize) * 8 / meta.dur / 1000;
+    else if (!partial && num(g.OverallBitRate)) {
+      kb = (num(g.OverallBitRate) - au.reduce(function (s, a) { return s + (num(a.BitRate) || 0); }, 0)) / 1000;
+      meta.kbpsEstimated = true;
+    }
+    meta.kbps = kb && kb > 50 ? kb : null;
+    return meta;
+  }
+
+  function sampleBars(file) {
+    return new Promise(function (resolve) {
+      var v = document.createElement("video"), url, finished = false;
+      function fin(r) { if (finished) return; finished = true; try { URL.revokeObjectURL(url); v.removeAttribute("src"); v.load(); } catch (e) {} resolve(r); }
+      try { url = URL.createObjectURL(file); } catch (e) { return resolve(null); }
+      setTimeout(function () { fin(null); }, 9000);
+      v.muted = true; v.preload = "auto"; v.playsInline = true; v.onerror = function () { fin(null); };
+      v.onloadedmetadata = function () {
+        var end = 0;
+        try { end = v.seekable.length ? v.seekable.end(v.seekable.length - 1) : (isFinite(v.duration) ? v.duration : 0); } catch (e) {}
+        if (!end || end < 3) return fin(null);
+        var times = [0.15, 0.35, 0.6].map(function (p) { return Math.max(1, end * p); }), i = 0, tops = [], bots = [];
+        var cv = document.createElement("canvas"), cx = cv.getContext("2d", { willReadFrequently: true });
+        function next() {
+          if (i >= times.length) {
+            if (!tops.length) return fin(null);
+            return fin({ top: Math.min.apply(null, tops), bottom: Math.min.apply(null, bots) });
+          }
+          var to = setTimeout(function () { i++; next(); }, 2500);
+          v.onseeked = function () {
+            clearTimeout(to); v.onseeked = null;
+            try {
+              var W = 320, H = Math.max(2, Math.round(320 * v.videoHeight / v.videoWidth));
+              cv.width = W; cv.height = H; cx.drawImage(v, 0, 0, W, H);
+              var d = cx.getImageData(0, 0, W, H).data, rows = [];
+              for (var y = 0; y < H; y++) {
+                var sum = 0, mx = 0;
+                for (var x = 0; x < W; x += 2) { var k = (y * W + x) * 4, l = 0.299 * d[k] + 0.587 * d[k + 1] + 0.114 * d[k + 2]; sum += l; if (l > mx) mx = l; }
+                rows.push({ a: sum / (W / 2), m: mx });
+              }
+              var mid = rows.slice(Math.floor(H * 0.4), Math.floor(H * 0.6)), midAvg = mid.reduce(function (s, r) { return s + r.a; }, 0) / mid.length;
+              if (midAvg > 12) {
+                var dark = function (r) { return r.a < 14 && r.m < 50; }, t = 0, b = 0;
+                while (t < H / 2 && dark(rows[t])) t++;
+                while (b < H / 2 && dark(rows[H - 1 - b])) b++;
+                tops.push(t / H); bots.push(b / H);
+              }
+            } catch (e) {}
+            i++; next();
+          };
+          try { v.currentTime = times[i]; } catch (e) { clearTimeout(to); i++; next(); }
+        }
+        next();
+      };
+      v.src = url;
+    });
+  }
+
+  function handleFile(file) {
+    if (!file) return;
+    $("out").innerHTML = '<div class="busy">جاري الفحص…</div>';
+    $("moreFile").innerHTML = "";
+    getMI().then(function (mi) {
+      return mi.analyzeData(file.size, function (size, offset) {
+        return file.slice(offset, offset + size).arrayBuffer().then(function (b) { return new Uint8Array(b); });
+      });
+    }).then(function (res) {
+      var meta = pickTracks(res, file);
+      if (meta.noVideo) return render(meta, false);
+      render(meta, false);
+      return sampleBars(file).then(function (b) {
+        if (b && b.top + b.bottom > 0.03 && current === meta) { meta.bars = { top: b.top, bottom: b.bottom }; render(meta, false); }
+      });
+    }).catch(function (e) {
+      var msg = e && e.name === "NotReadableError" ? "المتصفح مقدرش يفتح الملف. لو بيتحمّل دلوقتي، انسخه لمكان تاني وافحص النسخة."
+        : "مقدرتش أشغّل أداة القراءة في المتصفح ده. جرّب Chrome أو Edge على الكمبيوتر.";
+      $("out").innerHTML = '<div class="err">' + msg + "</div>";
+    });
+  }
+
+  /* ---------- Calculator ---------- */
+  function calc() {
+    var size = Number($("cSize").value), unit = Number($("cUnit").value), min = Number($("cMin").value), fps = Number($("cFps").value);
+    var wh = $("cRes").value.split("x").map(Number), codec = $("cCodec").value, out = $("calcOut");
+    if (!(size > 0) || !(min > 0)) { out.textContent = "دخّل الحجم والمدة."; return; }
+    var totalKbps = size * unit * 1048576 * 8 / (min * 60) / 1000;
+    var vk = totalKbps - 128;
+    if (vk < 50) { out.textContent = "الحجم صغير جدًا لمدة الفيديو دي."; return; }
+    var ev = evaluate({ w: wh[0], h: wh[1], fps: fps, kbps: vk, codec: codec }, "");
+    var V = VERDICT[ev.verdict];
+    out.innerHTML = '<p>معدل الفيديو المتوقع حوالي <b class="num">' + fmtNum(vk) + ' kb/s</b> <span class="chip ' + ev.rating.c + '">' + ev.rating.t + '</span></p>' +
+      '<p>الحكم: <b>' + V.h + '</b> (' + ev.score + '/100)</p><p class="note">تقدير بعد خصم 128 kb/s للصوت. لو الفيلم سينمائي عريض، الجودة الفعلية بتكون أحسن شوية لأن الصورة أصغر.</p>';
+  }
+  ["cSize", "cUnit", "cMin", "cRes", "cCodec", "cFps"].forEach(function (id) { $(id).addEventListener("input", calc); });
+
+  /* ---------- Wiring ---------- */
+  var drop = $("drop"), fi = $("file");
+  function openPicker() { fi.click(); }
+  $("pick").addEventListener("click", function (e) { e.stopPropagation(); openPicker(); });
+  drop.addEventListener("click", openPicker);
+  drop.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openPicker(); } });
+  fi.addEventListener("change", function () { handleFile(fi.files[0]); fi.value = ""; });
+  ["dragenter", "dragover"].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add("over"); }); });
+  ["dragleave", "drop"].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.remove("over"); }); });
+  drop.addEventListener("drop", function (e) { handleFile(e.dataTransfer && e.dataTransfer.files[0]); });
+  window.addEventListener("dragover", function (e) { e.preventDefault(); });
+  window.addEventListener("drop", function (e) { e.preventDefault(); });
+
+  window.__vqc = { evaluate: evaluate, shapeOf: shapeOf, tierOf: tierOf };
+  calc();
+  render({ name: "الفيلم اللي فحصناه في المحادثة.mp4", size: 0, w: 1728, h: 720, dar: 1728 / 720, fps: 25, kbps: 1339, codec: "AVC", bitDepth: 8, dur: 7200,
+    audio: [{ fmt: "AAC", ch: 2, kbps: 129, lang: "" }], textCount: 0, example: true }, true);
+})();
+</script>
